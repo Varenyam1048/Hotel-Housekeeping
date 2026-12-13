@@ -1,12 +1,15 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.db import SessionLocal, create_tables
-from app.errors import register_error_handlers
+from app.errors import AppError, register_error_handlers
 from app.routers.booking_events import router as booking_events_router
 from app.routers.cleaners import router as cleaners_router
 from app.routers.guest_requests import router as guest_requests_router
@@ -42,3 +45,18 @@ app.include_router(cleaners_router, prefix="/api")
 app.include_router(guest_requests_router, prefix="/api")
 app.include_router(review_queue_router, prefix="/api")
 app.include_router(booking_events_router, prefix="/api")
+
+# In production the built React app is copied to ../static and served from here,
+# so one service hosts both the API and the board. Locally this folder does not exist.
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+if STATIC_DIR.is_dir():
+    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def serve_frontend(path: str) -> FileResponse:
+        if path.startswith("api/"):
+            raise AppError(404, "not_found", "Unknown API route.")
+        file = (STATIC_DIR / path).resolve()
+        if path and file.is_file() and file.is_relative_to(STATIC_DIR.resolve()):
+            return FileResponse(file)
+        return FileResponse(STATIC_DIR / "index.html")  # lets /rooms/101 and /review reload
